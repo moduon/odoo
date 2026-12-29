@@ -56,14 +56,18 @@ class DisplayInterface(Interface):
                 for x_screen, monitor in enumerate(displays)
             }
 
-        try:
-            os.environ['DISPLAY'] = ':0'
-            for x_screen, monitor in enumerate(screeninfo.get_monitors()):
-                display_devices[monitor.name] = self._add_device(monitor.name, x_screen)
-            return display_devices or dummy_display
-        except screeninfo.common.ScreenInfoError:
-            # If no display is connected, screeninfo raises an error, we return the distant display
+        # Avoid screeninfo here: it leaks memory on every call, as it declares
+        # its ctypes structures inside the call and ctypes caches them forever
+        os.environ['DISPLAY'] = ':0'
+        randr_result = subprocess.run(['xrandr', '--listactivemonitors'], capture_output=True, text=True)
+        if randr_result.returncode != 0:
+            # If no display is connected, X is not running: we return the distant display
             return dummy_display
+        # Output lines look like " 0: +*HDMI-1 1920/509x1080/286+0+0  HDMI-1"
+        displays = re.findall(r"^\s*\d+:.*\s(\S+)$", randr_result.stdout, re.MULTILINE)
+        for x_screen, monitor in enumerate(displays):
+            display_devices[monitor] = self._add_device(monitor, x_screen)
+        return display_devices or dummy_display
 
     @classmethod
     def _add_device(cls, display_identifier, x_screen):
